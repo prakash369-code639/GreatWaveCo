@@ -1,0 +1,1087 @@
+//@version=6
+indicator(
+     title      = "Great Wave — Framework MVP 0.1.4",
+     shorttitle = "GW 0.1.4",
+     overlay    = true
+)
+
+//=====================================================================
+// GREAT WAVE
+//
+// Observe.
+// Understand.
+// Evaluate.
+// Believe.
+// Recommend.
+//
+// Version: GW-MVP-0.1.4
+// Stage: Complete Framework Baseline
+//=====================================================================
+
+
+//=====================================================================
+// 00 — VERSION INFORMATION
+//=====================================================================
+
+const string GW_NAME       = "Great Wave"
+const string GW_VERSION    = "GW-MVP-0.1.4"
+const string GW_STAGE      = "Framework Complete"
+const string STATE_WAITING = "Waiting"
+const string STATE_INVALID = "Invalid"
+
+
+//=====================================================================
+// 01 — INPUTS
+//=====================================================================
+
+string GROUP_FRAMEWORK  = "01 — Framework"
+string GROUP_TIMEFRAMES = "02 — Timeframe Architecture"
+string GROUP_DEBUG      = "03 — Debug"
+
+bool frameworkEnabledInput = input.bool(
+     defval = true,
+     title  = "Enable Great Wave framework",
+     group  = GROUP_FRAMEWORK
+)
+
+string structuralTfInput = input.timeframe(
+     defval  = "1D",
+     title   = "Structural timeframe",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Broad structural context."
+)
+
+string tacticalTfInput = input.timeframe(
+     defval  = "60",
+     title   = "Tactical timeframe",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Intermediate tactical context."
+)
+
+bool enforceHierarchyInput = input.bool(
+     defval  = true,
+     title   = "Enforce timeframe hierarchy",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Requires Structural TF >= Tactical TF >= Chart TF."
+)
+
+bool showDashboardInput = input.bool(
+     defval = true,
+     title  = "Show debug dashboard",
+     group  = GROUP_DEBUG
+)
+
+string dashboardPositionInput = input.string(
+     defval  = "Top Right",
+     title   = "Dashboard position",
+     options = ["Top Right", "Middle Right", "Bottom Right", "Top Left"],
+     group   = GROUP_DEBUG
+)
+
+
+//=====================================================================
+// 02 — COMMON FUNCTIONS
+//=====================================================================
+
+f_getTablePosition(string selectedPosition) =>
+    switch selectedPosition
+        "Middle Right" => position.middle_right
+        "Bottom Right" => position.bottom_right
+        "Top Left"     => position.top_left
+        => position.top_right
+
+
+f_setCell(
+     table targetTable,
+     int columnIndex,
+     int rowIndex,
+     string cellText,
+     color backgroundColor,
+     color fontColor
+) =>
+    table.cell(
+         table_id   = targetTable,
+         column     = columnIndex,
+         row        = rowIndex,
+         text       = cellText,
+         bgcolor    = backgroundColor,
+         text_color = fontColor,
+         text_size  = size.small
+    )
+
+
+f_priceText(float priceValue) =>
+    na(priceValue) ? "n/a" : str.tostring(priceValue, format.mintick)
+
+
+f_boolText(bool boolValue) =>
+    boolValue ? "Yes" : "No"
+
+
+f_validityText(bool validityValue) =>
+    validityValue ? "Valid" : "Invalid"
+
+
+f_moduleStateColor(bool moduleValid) =>
+    moduleValid ? color.new(color.gray, 83) : color.new(color.red, 65)
+
+
+//=====================================================================
+// 03 — TIMEFRAME ROLE DEFINITIONS
+//=====================================================================
+
+// Structural = broad market context.
+// Tactical   = intermediate market context.
+// Execution  = current chart timeframe.
+
+string executionTf = timeframe.period
+
+
+//=====================================================================
+// 04 — TIMEFRAME HIERARCHY VALIDATION
+//=====================================================================
+
+float chartTfSeconds      = timeframe.in_seconds()
+float tacticalTfSeconds   = timeframe.in_seconds(tacticalTfInput)
+float structuralTfSeconds = timeframe.in_seconds(structuralTfInput)
+
+bool timeframeValuesValid = (
+     not na(chartTfSeconds) and
+     not na(tacticalTfSeconds) and
+     not na(structuralTfSeconds)
+)
+
+bool tacticalAboveChart = (
+     timeframeValuesValid and
+     tacticalTfSeconds >= chartTfSeconds
+)
+
+bool structuralAboveTactical = (
+     timeframeValuesValid and
+     structuralTfSeconds >= tacticalTfSeconds
+)
+
+bool timeframeHierarchyValid = (
+     tacticalAboveChart and
+     structuralAboveTactical
+)
+
+bool timeframeLayerValid = (
+     not enforceHierarchyInput or
+     timeframeHierarchyValid
+)
+
+
+//=====================================================================
+// 05 — BASIC MULTI-TIMEFRAME DATA LAYER
+//
+// All request.security() calls remain centralized in this section.
+// Future matrices shall consume published variables instead of making
+// their own timeframe requests.
+//=====================================================================
+
+
+//---------------------------------------------------------------------
+// Structural certified context
+//---------------------------------------------------------------------
+
+float structuralOpenCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     open[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralHighCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     high[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralLowCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     low[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralCloseCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     close[1],
+     lookahead = barmerge.lookahead_on
+)
+
+int structuralTimeCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     time[1],
+     lookahead = barmerge.lookahead_on
+)
+
+
+//---------------------------------------------------------------------
+// Tactical certified context
+//---------------------------------------------------------------------
+
+float tacticalOpenCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     open[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalHighCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     high[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalLowCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     low[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalCloseCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     close[1],
+     lookahead = barmerge.lookahead_on
+)
+
+int tacticalTimeCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     time[1],
+     lookahead = barmerge.lookahead_on
+)
+
+
+//---------------------------------------------------------------------
+// Execution context
+//---------------------------------------------------------------------
+
+float executionOpen  = open
+float executionHigh  = high
+float executionLow   = low
+float executionClose = close
+int executionTime    = time
+
+
+//=====================================================================
+// 06 — CERTIFIED UPDATE EVENTS
+//=====================================================================
+
+// A structural update occurs only when a newly completed structural
+// candle becomes available.
+
+bool newStructuralCertifiedBar = (
+     not na(structuralTimeCertified[1]) and
+     structuralTimeCertified != structuralTimeCertified[1]
+)
+
+// A tactical update occurs only when a newly completed tactical candle
+// becomes available.
+
+bool newTacticalCertifiedBar = (
+     not na(tacticalTimeCertified[1]) and
+     tacticalTimeCertified != tacticalTimeCertified[1]
+)
+
+// Execution intelligence is certified only at chart-candle close.
+
+bool newExecutionCertifiedBar = barstate.isconfirmed
+
+
+//=====================================================================
+// 07 — MTF DATA HEALTH
+//=====================================================================
+
+bool structuralDataValid = (
+     not na(structuralOpenCertified) and
+     not na(structuralHighCertified) and
+     not na(structuralLowCertified) and
+     not na(structuralCloseCertified)
+)
+
+bool tacticalDataValid = (
+     not na(tacticalOpenCertified) and
+     not na(tacticalHighCertified) and
+     not na(tacticalLowCertified) and
+     not na(tacticalCloseCertified)
+)
+
+bool executionDataValid = (
+     not na(executionOpen) and
+     not na(executionHigh) and
+     not na(executionLow) and
+     not na(executionClose)
+)
+
+bool mtfDataValid = (
+     structuralDataValid and
+     tacticalDataValid and
+     executionDataValid
+)
+
+
+//=====================================================================
+// 08 — MODULE UPDATE CADENCE
+//
+// This section controls when each matrix is permitted to refresh.
+//
+// It contains scheduling only.
+// It contains no market intelligence.
+//=====================================================================
+
+// Initial pass allows every module to publish its starting state.
+
+bool initialFrameworkUpdate = barstate.isfirst
+
+
+// M001 is driven by structural updates.
+
+bool updateM001 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar
+)
+
+
+// M002 is driven by tactical updates.
+// A structural change also requires M002 reevaluation.
+
+bool updateM002 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar or
+     newTacticalCertifiedBar
+)
+
+
+// M003 evaluates opportunity on certified execution candles.
+// Structural or tactical changes also force reevaluation.
+
+bool updateM003 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar or
+     newTacticalCertifiedBar or
+     newExecutionCertifiedBar
+)
+
+
+// M004 synthesizes M001, M002 and M003.
+
+bool updateM004 = (
+     updateM001 or
+     updateM002 or
+     updateM003
+)
+
+
+// M005 consumes M003 Location and M004 Tactical Belief.
+
+bool updateM005 = (
+     updateM003 or
+     updateM004
+)
+
+
+//=====================================================================
+// 09 — M001 RUNNER
+//
+// Responsibility:
+// Publish Market Personality.
+//=====================================================================
+
+f_runM001(
+     bool inputDataValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool publishedValid = inputDataValid
+    string publishedState = previousState
+
+    if not publishedValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 10 — M002 RUNNER
+//
+// Responsibility:
+// Publish Participation and Acceptance.
+//=====================================================================
+
+f_runM002(
+     bool inputDataValid,
+     bool m001InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = inputDataValid and m001InputValid
+    bool publishedValid = dependenciesValid
+    string publishedState = previousState
+
+    if not publishedValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 11 — M003 RUNNER
+//
+// Responsibility:
+// Publish Location Quality.
+//=====================================================================
+
+f_runM003(
+     bool inputDataValid,
+     bool m001InputValid,
+     bool m002InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         inputDataValid and
+         m001InputValid and
+         m002InputValid
+    )
+
+    bool publishedValid = dependenciesValid
+    string publishedState = previousState
+
+    if not publishedValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 12 — M004 RUNNER
+//
+// Responsibility:
+// Publish Tactical Belief.
+//=====================================================================
+
+f_runM004(
+     bool m001InputValid,
+     bool m002InputValid,
+     bool m003InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         m001InputValid and
+         m002InputValid and
+         m003InputValid
+    )
+
+    bool publishedValid = dependenciesValid
+    string publishedState = previousState
+
+    if not publishedValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 13 — M005 RUNNER
+//
+// Responsibility:
+// Publish Trading Recommendation.
+//=====================================================================
+
+f_runM005(
+     bool m003InputValid,
+     bool m004InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         m003InputValid and
+         m004InputValid
+    )
+
+    bool publishedValid = dependenciesValid
+    string publishedState = previousState
+
+    if not publishedValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 14 — MAIN ENGINE
+//
+// The Main Engine controls execution order.
+//
+// Each matrix receives only its declared dependencies.
+// Each matrix retains its last published state between updates.
+//=====================================================================
+
+var string m001StateStored = STATE_WAITING
+var string m002StateStored = STATE_WAITING
+var string m003StateStored = STATE_WAITING
+var string m004StateStored = STATE_WAITING
+var string m005StateStored = STATE_WAITING
+
+
+[m001StateCalculated, m001Valid] = f_runM001(
+     structuralDataValid,
+     updateM001,
+     m001StateStored
+)
+
+m001StateStored := m001StateCalculated
+
+
+[m002StateCalculated, m002Valid] = f_runM002(
+     tacticalDataValid,
+     m001Valid,
+     updateM002,
+     m002StateStored
+)
+
+m002StateStored := m002StateCalculated
+
+
+[m003StateCalculated, m003Valid] = f_runM003(
+     executionDataValid,
+     m001Valid,
+     m002Valid,
+     updateM003,
+     m003StateStored
+)
+
+m003StateStored := m003StateCalculated
+
+
+[m004StateCalculated, m004Valid] = f_runM004(
+     m001Valid,
+     m002Valid,
+     m003Valid,
+     updateM004,
+     m004StateStored
+)
+
+m004StateStored := m004StateCalculated
+
+
+[m005StateCalculated, m005Valid] = f_runM005(
+     m003Valid,
+     m004Valid,
+     updateM005,
+     m005StateStored
+)
+
+m005StateStored := m005StateCalculated
+
+
+// Public matrix contracts.
+
+string m001State = m001StateStored
+string m002State = m002StateStored
+string m003State = m003StateStored
+string m004State = m004StateStored
+string m005State = m005StateStored
+
+
+//=====================================================================
+// 15 — FRAMEWORK HEALTH
+//=====================================================================
+
+bool moduleContractsValid = (
+     m001Valid and
+     m002Valid and
+     m003Valid and
+     m004Valid and
+     m005Valid
+)
+
+bool frameworkHealthy = (
+     frameworkEnabledInput and
+     timeframeLayerValid and
+     mtfDataValid and
+     moduleContractsValid
+)
+
+
+//=====================================================================
+// 16 — DEBUG DASHBOARD
+//=====================================================================
+
+var table debugTable = table.new(
+     position     = f_getTablePosition(dashboardPositionInput),
+     columns      = 4,
+     rows         = 16,
+     bgcolor      = color.new(color.black, 15),
+     frame_color  = color.new(color.gray, 40),
+     frame_width  = 1,
+     border_color = color.new(color.gray, 70),
+     border_width = 1
+)
+
+if barstate.islast
+    if showDashboardInput
+
+        //-------------------------------------------------------------
+        // Header
+        //-------------------------------------------------------------
+
+        f_setCell(
+             debugTable,
+             0,
+             0,
+             GW_NAME,
+             color.new(color.teal, 55),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             0,
+             GW_VERSION,
+             color.new(color.teal, 55),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             0,
+             GW_STAGE,
+             color.new(color.teal, 55),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             0,
+             frameworkHealthy ? "HEALTHY" : "INVALID",
+             frameworkHealthy ? color.new(color.green, 55) : color.new(color.red, 55),
+             color.white
+        )
+
+
+        //-------------------------------------------------------------
+        // Environment
+        //-------------------------------------------------------------
+
+        f_setCell(
+             debugTable,
+             0,
+             1,
+             "Symbol",
+             color.new(color.gray, 80),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             1,
+             syminfo.ticker,
+             color.new(color.gray, 88),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             1,
+             "Chart TF",
+             color.new(color.gray, 80),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             1,
+             executionTf,
+             color.new(color.gray, 88),
+             color.white
+        )
+
+
+        //-------------------------------------------------------------
+        // Timeframe contexts
+        //-------------------------------------------------------------
+
+        f_setCell(debugTable, 0, 2, "ROLE", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 1, 2, "TIMEFRAME", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 2, 2, "CERT CLOSE", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 3, 2, "NEW UPDATE", color.new(color.blue, 65), color.white)
+
+
+        // Structural row.
+
+        f_setCell(
+             debugTable,
+             0,
+             3,
+             "Structural",
+             color.new(color.gray, 82),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             3,
+             structuralTfInput,
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             3,
+             f_priceText(structuralCloseCertified),
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             3,
+             f_boolText(newStructuralCertifiedBar),
+             color.new(color.gray, 82),
+             color.white
+        )
+
+
+        // Tactical row.
+
+        f_setCell(
+             debugTable,
+             0,
+             4,
+             "Tactical",
+             color.new(color.gray, 82),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             4,
+             tacticalTfInput,
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             4,
+             f_priceText(tacticalCloseCertified),
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             4,
+             f_boolText(newTacticalCertifiedBar),
+             color.new(color.gray, 82),
+             color.white
+        )
+
+
+        // Execution row.
+
+        f_setCell(
+             debugTable,
+             0,
+             5,
+             "Execution",
+             color.new(color.gray, 82),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             5,
+             executionTf,
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             5,
+             f_priceText(executionClose),
+             color.new(color.gray, 89),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             5,
+             f_boolText(newExecutionCertifiedBar),
+             color.new(color.gray, 82),
+             color.white
+        )
+
+
+        //-------------------------------------------------------------
+        // Framework validation
+        //-------------------------------------------------------------
+
+        f_setCell(
+             debugTable,
+             0,
+             6,
+             "Hierarchy",
+             color.new(color.orange, 75),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             6,
+             f_validityText(timeframeHierarchyValid),
+             timeframeHierarchyValid ? color.new(color.green, 78) : color.new(color.red, 65),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             6,
+             "MTF Data",
+             color.new(color.orange, 75),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             6,
+             f_validityText(mtfDataValid),
+             mtfDataValid ? color.new(color.green, 78) : color.new(color.red, 65),
+             color.white
+        )
+
+
+        //-------------------------------------------------------------
+        // Module contracts
+        //-------------------------------------------------------------
+
+        f_setCell(debugTable, 0, 7, "MODULE", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 1, 7, "RESPONSIBILITY", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 2, 7, "PUBLIC STATE", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 3, 7, "CONTRACT", color.new(color.purple, 65), color.white)
+
+
+        // M001.
+
+        f_setCell(debugTable, 0, 8, "M001", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 8, "Market Personality", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 8, m001State, f_moduleStateColor(m001Valid), color.white)
+        f_setCell(debugTable, 3, 8, f_validityText(m001Valid), f_moduleStateColor(m001Valid), color.white)
+
+
+        // M002.
+
+        f_setCell(debugTable, 0, 9, "M002", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 9, "Participation & Acceptance", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 9, m002State, f_moduleStateColor(m002Valid), color.white)
+        f_setCell(debugTable, 3, 9, f_validityText(m002Valid), f_moduleStateColor(m002Valid), color.white)
+
+
+        // M003.
+
+        f_setCell(debugTable, 0, 10, "M003", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 10, "Location Quality", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 10, m003State, f_moduleStateColor(m003Valid), color.white)
+        f_setCell(debugTable, 3, 10, f_validityText(m003Valid), f_moduleStateColor(m003Valid), color.white)
+
+
+        // M004.
+
+        f_setCell(debugTable, 0, 11, "M004", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 11, "Tactical Belief", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 11, m004State, f_moduleStateColor(m004Valid), color.white)
+        f_setCell(debugTable, 3, 11, f_validityText(m004Valid), f_moduleStateColor(m004Valid), color.white)
+
+
+        // M005.
+
+        f_setCell(debugTable, 0, 12, "M005", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 12, "Trading Recommendation", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 12, m005State, f_moduleStateColor(m005Valid), color.white)
+        f_setCell(debugTable, 3, 12, f_validityText(m005Valid), f_moduleStateColor(m005Valid), color.white)
+
+
+        //-------------------------------------------------------------
+        // Contract chain
+        //-------------------------------------------------------------
+
+        f_setCell(
+             debugTable,
+             0,
+             13,
+             "Dependency",
+             color.new(color.teal, 80),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             13,
+             "M001 → M002",
+             color.new(color.teal, 90),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             13,
+             "M002 → M003",
+             color.new(color.teal, 90),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             13,
+             "M003 → M004",
+             color.new(color.teal, 90),
+             color.white
+        )
+
+
+        f_setCell(
+             debugTable,
+             0,
+             14,
+             "Final Chain",
+             color.new(color.teal, 80),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             14,
+             "M004 → M005",
+             color.new(color.teal, 90),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             14,
+             "Contracts",
+             color.new(color.teal, 80),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             14,
+             f_validityText(moduleContractsValid),
+             color.new(color.teal, 90),
+             color.white
+        )
+
+
+        //-------------------------------------------------------------
+        // Update cadence
+        //-------------------------------------------------------------
+
+        f_setCell(
+             debugTable,
+             0,
+             15,
+             "Updates",
+             color.new(color.blue, 75),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             1,
+             15,
+             "M001: " + f_boolText(updateM001),
+             color.new(color.blue, 88),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             2,
+             15,
+             "M002: " + f_boolText(updateM002),
+             color.new(color.blue, 88),
+             color.white
+        )
+
+        f_setCell(
+             debugTable,
+             3,
+             15,
+             "M003+: " + f_boolText(updateM003),
+             color.new(color.blue, 88),
+             color.white
+        )
+
+    else
+        table.clear(debugTable, 0, 0, 3, 15)
+
+
+//=====================================================================
+// 17 — DATA-WINDOW DIAGNOSTICS
+//=====================================================================
+
+plot(
+     structuralCloseCertified,
+     title   = "Structural Certified Close",
+     display = display.data_window
+)
+
+plot(
+     tacticalCloseCertified,
+     title   = "Tactical Certified Close",
+     display = display.data_window
+)
+
+plot(
+     executionClose,
+     title   = "Execution Close",
+     display = display.data_window
+)

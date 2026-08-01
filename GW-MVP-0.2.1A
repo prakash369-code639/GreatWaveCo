@@ -1,0 +1,951 @@
+//@version=6
+indicator(
+     title      = "Great Wave — M001 Structure MVP 0.2.1A",
+     shorttitle = "GW 0.2.1A",
+     overlay    = true
+)
+
+//=====================================================================
+// GREAT WAVE
+//
+// Observe.
+// Understand.
+// Evaluate.
+// Believe.
+// Recommend.
+//
+// Version: GW-MVP-0.2.1A
+// Stage: M001 — OUL-001 Structure Utility
+//=====================================================================
+
+
+//=====================================================================
+// 00 — VERSION INFORMATION
+//=====================================================================
+
+const string GW_NAME           = "Great Wave"
+const string GW_VERSION        = "GW-MVP-0.2.1A"
+const string GW_STAGE          = "OUL-001 Structure"
+const string STATE_WAITING     = "Waiting"
+const string STATE_INVALID     = "Invalid"
+
+const string STRUCTURE_BULLISH = "Bullish"
+const string STRUCTURE_BEARISH = "Bearish"
+const string STRUCTURE_NEUTRAL = "Neutral"
+
+
+//=====================================================================
+// 01 — INPUTS
+//=====================================================================
+
+string GROUP_FRAMEWORK  = "01 — Framework"
+string GROUP_TIMEFRAMES = "02 — Timeframe Architecture"
+string GROUP_M001       = "03 — M001 Structure Utility"
+string GROUP_DEBUG      = "04 — Debug"
+
+bool frameworkEnabledInput = input.bool(
+     defval = true,
+     title  = "Enable Great Wave framework",
+     group  = GROUP_FRAMEWORK
+)
+
+string structuralTfInput = input.timeframe(
+     defval  = "1D",
+     title   = "Structural timeframe",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Broad market-structure timeframe."
+)
+
+string tacticalTfInput = input.timeframe(
+     defval  = "60",
+     title   = "Tactical timeframe",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Intermediate tactical timeframe."
+)
+
+bool enforceHierarchyInput = input.bool(
+     defval  = true,
+     title   = "Enforce timeframe hierarchy",
+     group   = GROUP_TIMEFRAMES,
+     tooltip = "Requires Structural TF >= Tactical TF >= Chart TF."
+)
+
+int structurePivotLeftInput = input.int(
+     defval  = 3,
+     title   = "Pivot left bars",
+     minval  = 1,
+     maxval  = 20,
+     group   = GROUP_M001
+)
+
+int structurePivotRightInput = input.int(
+     defval  = 3,
+     title   = "Pivot right bars",
+     minval  = 1,
+     maxval  = 20,
+     group   = GROUP_M001
+)
+
+bool showStructurePivotsInput = input.bool(
+     defval = false,
+     title  = "Show structural pivot values in Data Window",
+     group  = GROUP_M001
+)
+
+bool showDashboardInput = input.bool(
+     defval = true,
+     title  = "Show debug dashboard",
+     group  = GROUP_DEBUG
+)
+
+string dashboardPositionInput = input.string(
+     defval  = "Top Right",
+     title   = "Dashboard position",
+     options = ["Top Right", "Middle Right", "Bottom Right", "Top Left"],
+     group   = GROUP_DEBUG
+)
+
+
+//=====================================================================
+// 02 — COMMON FUNCTIONS
+//=====================================================================
+
+f_getTablePosition(string selectedPosition) =>
+    switch selectedPosition
+        "Middle Right" => position.middle_right
+        "Bottom Right" => position.bottom_right
+        "Top Left"     => position.top_left
+        => position.top_right
+
+
+f_setCell(
+     table targetTable,
+     int columnIndex,
+     int rowIndex,
+     string cellText,
+     color backgroundColor,
+     color fontColor
+) =>
+    table.cell(
+         table_id   = targetTable,
+         column     = columnIndex,
+         row        = rowIndex,
+         text       = cellText,
+         bgcolor    = backgroundColor,
+         text_color = fontColor,
+         text_size  = size.small
+    )
+
+
+f_priceText(float priceValue) =>
+    na(priceValue) ? "n/a" : str.tostring(priceValue, format.mintick)
+
+
+f_boolText(bool boolValue) =>
+    boolValue ? "Yes" : "No"
+
+
+f_validityText(bool validityValue) =>
+    validityValue ? "Valid" : "Invalid"
+
+
+f_moduleStateColor(bool moduleValid) =>
+    moduleValid ? color.new(color.gray, 83) : color.new(color.red, 65)
+
+
+f_structureStateColor(string structureState) =>
+    switch structureState
+        STRUCTURE_BULLISH => color.new(color.green, 68)
+        STRUCTURE_BEARISH => color.new(color.red, 68)
+        STRUCTURE_NEUTRAL => color.new(color.orange, 72)
+        STATE_INVALID     => color.new(color.red, 55)
+        => color.new(color.gray, 82)
+
+
+//=====================================================================
+// 03 — STRUCTURAL PIVOT HELPERS
+//=====================================================================
+
+f_confirmedPivotHigh(
+     int leftBars,
+     int rightBars,
+     int occurrence
+) =>
+    float detectedPivotHigh = ta.pivothigh(high, leftBars, rightBars)
+    float selectedPivotHigh = ta.valuewhen(
+         not na(detectedPivotHigh),
+         detectedPivotHigh,
+         occurrence
+    )
+    selectedPivotHigh[1]
+
+
+f_confirmedPivotLow(
+     int leftBars,
+     int rightBars,
+     int occurrence
+) =>
+    float detectedPivotLow = ta.pivotlow(low, leftBars, rightBars)
+    float selectedPivotLow = ta.valuewhen(
+         not na(detectedPivotLow),
+         detectedPivotLow,
+         occurrence
+    )
+    selectedPivotLow[1]
+
+
+//=====================================================================
+// 04 — TIMEFRAME ROLE DEFINITIONS
+//=====================================================================
+
+string executionTf = timeframe.period
+
+
+//=====================================================================
+// 05 — TIMEFRAME HIERARCHY VALIDATION
+//=====================================================================
+
+float chartTfSeconds      = timeframe.in_seconds()
+float tacticalTfSeconds   = timeframe.in_seconds(tacticalTfInput)
+float structuralTfSeconds = timeframe.in_seconds(structuralTfInput)
+
+bool timeframeValuesValid = (
+     not na(chartTfSeconds) and
+     not na(tacticalTfSeconds) and
+     not na(structuralTfSeconds)
+)
+
+bool tacticalAboveChart = (
+     timeframeValuesValid and
+     tacticalTfSeconds >= chartTfSeconds
+)
+
+bool structuralAboveTactical = (
+     timeframeValuesValid and
+     structuralTfSeconds >= tacticalTfSeconds
+)
+
+bool timeframeHierarchyValid = (
+     tacticalAboveChart and
+     structuralAboveTactical
+)
+
+bool timeframeLayerValid = (
+     not enforceHierarchyInput or
+     timeframeHierarchyValid
+)
+
+
+//=====================================================================
+// 06 — CENTRALIZED MULTI-TIMEFRAME DATA LAYER
+//=====================================================================
+
+//---------------------------------------------------------------------
+// Structural certified OHLC
+//---------------------------------------------------------------------
+
+float structuralOpenCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     open[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralHighCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     high[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralLowCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     low[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralCloseCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     close[1],
+     lookahead = barmerge.lookahead_on
+)
+
+int structuralTimeCertified = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     time[1],
+     lookahead = barmerge.lookahead_on
+)
+
+
+//---------------------------------------------------------------------
+// Structural pivot evidence
+//---------------------------------------------------------------------
+
+float structuralLatestPivotHigh = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     f_confirmedPivotHigh(
+          structurePivotLeftInput,
+          structurePivotRightInput,
+          0
+     ),
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralPreviousPivotHigh = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     f_confirmedPivotHigh(
+          structurePivotLeftInput,
+          structurePivotRightInput,
+          1
+     ),
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralLatestPivotLow = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     f_confirmedPivotLow(
+          structurePivotLeftInput,
+          structurePivotRightInput,
+          0
+     ),
+     lookahead = barmerge.lookahead_on
+)
+
+float structuralPreviousPivotLow = request.security(
+     syminfo.tickerid,
+     structuralTfInput,
+     f_confirmedPivotLow(
+          structurePivotLeftInput,
+          structurePivotRightInput,
+          1
+     ),
+     lookahead = barmerge.lookahead_on
+)
+
+
+//---------------------------------------------------------------------
+// Tactical certified OHLC
+//---------------------------------------------------------------------
+
+float tacticalOpenCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     open[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalHighCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     high[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalLowCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     low[1],
+     lookahead = barmerge.lookahead_on
+)
+
+float tacticalCloseCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     close[1],
+     lookahead = barmerge.lookahead_on
+)
+
+int tacticalTimeCertified = request.security(
+     syminfo.tickerid,
+     tacticalTfInput,
+     time[1],
+     lookahead = barmerge.lookahead_on
+)
+
+
+//---------------------------------------------------------------------
+// Execution context
+//---------------------------------------------------------------------
+
+float executionOpen  = open
+float executionHigh  = high
+float executionLow   = low
+float executionClose = close
+int executionTime    = time
+
+
+//=====================================================================
+// 07 — CERTIFIED UPDATE EVENTS
+//=====================================================================
+
+bool newStructuralCertifiedBar = (
+     not na(structuralTimeCertified[1]) and
+     structuralTimeCertified != structuralTimeCertified[1]
+)
+
+bool newTacticalCertifiedBar = (
+     not na(tacticalTimeCertified[1]) and
+     tacticalTimeCertified != tacticalTimeCertified[1]
+)
+
+bool newExecutionCertifiedBar = barstate.isconfirmed
+
+
+//=====================================================================
+// 08 — DATA HEALTH
+//=====================================================================
+
+bool structuralDataValid = (
+     not na(structuralOpenCertified) and
+     not na(structuralHighCertified) and
+     not na(structuralLowCertified) and
+     not na(structuralCloseCertified)
+)
+
+bool tacticalDataValid = (
+     not na(tacticalOpenCertified) and
+     not na(tacticalHighCertified) and
+     not na(tacticalLowCertified) and
+     not na(tacticalCloseCertified)
+)
+
+bool executionDataValid = (
+     not na(executionOpen) and
+     not na(executionHigh) and
+     not na(executionLow) and
+     not na(executionClose)
+)
+
+bool mtfDataValid = (
+     structuralDataValid and
+     tacticalDataValid and
+     executionDataValid
+)
+
+
+//=====================================================================
+// 09 — MODULE UPDATE CADENCE
+//=====================================================================
+
+bool initialFrameworkUpdate = barstate.isfirst
+
+bool updateM001 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar
+)
+
+bool updateM002 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar or
+     newTacticalCertifiedBar
+)
+
+bool updateM003 = (
+     initialFrameworkUpdate or
+     newStructuralCertifiedBar or
+     newTacticalCertifiedBar or
+     newExecutionCertifiedBar
+)
+
+bool updateM004 = (
+     updateM001 or
+     updateM002 or
+     updateM003
+)
+
+bool updateM005 = (
+     updateM003 or
+     updateM004
+)
+
+
+//=====================================================================
+// 10 — OUL-001 STRUCTURE UTILITY
+//=====================================================================
+
+f_runStructureUtility(
+     bool inputDataValid,
+     float latestPivotHigh,
+     float previousPivotHigh,
+     float latestPivotLow,
+     float previousPivotLow
+) =>
+    bool pivotEvidenceAvailable = (
+         not na(latestPivotHigh) and
+         not na(previousPivotHigh) and
+         not na(latestPivotLow) and
+         not na(previousPivotLow)
+    )
+
+    bool utilityValid = (
+         inputDataValid and
+         pivotEvidenceAvailable
+    )
+
+    bool higherHigh = (
+         utilityValid and
+         latestPivotHigh > previousPivotHigh
+    )
+
+    bool higherLow = (
+         utilityValid and
+         latestPivotLow > previousPivotLow
+    )
+
+    bool lowerHigh = (
+         utilityValid and
+         latestPivotHigh < previousPivotHigh
+    )
+
+    bool lowerLow = (
+         utilityValid and
+         latestPivotLow < previousPivotLow
+    )
+
+    string utilityState = STATE_WAITING
+
+    if not inputDataValid
+        utilityState := STATE_INVALID
+    else if not pivotEvidenceAvailable
+        utilityState := STATE_WAITING
+    else if higherHigh and higherLow
+        utilityState := STRUCTURE_BULLISH
+    else if lowerHigh and lowerLow
+        utilityState := STRUCTURE_BEARISH
+    else
+        utilityState := STRUCTURE_NEUTRAL
+
+    [utilityState, utilityValid, higherHigh, higherLow, lowerHigh, lowerLow]
+
+
+//=====================================================================
+// 11 — M001 RUNNER
+//=====================================================================
+
+f_runM001(
+     bool inputDataValid,
+     bool structureUtilityValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool publishedValid = (
+         inputDataValid and
+         structureUtilityValid
+    )
+
+    string publishedState = previousState
+
+    if not inputDataValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, publishedValid]
+
+
+//=====================================================================
+// 12 — M002 RUNNER
+//=====================================================================
+
+f_runM002(
+     bool inputDataValid,
+     bool m001InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         inputDataValid and
+         m001InputValid
+    )
+
+    string publishedState = previousState
+
+    if not dependenciesValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, dependenciesValid]
+
+
+//=====================================================================
+// 13 — M003 RUNNER
+//=====================================================================
+
+f_runM003(
+     bool inputDataValid,
+     bool m001InputValid,
+     bool m002InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         inputDataValid and
+         m001InputValid and
+         m002InputValid
+    )
+
+    string publishedState = previousState
+
+    if not dependenciesValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, dependenciesValid]
+
+
+//=====================================================================
+// 14 — M004 RUNNER
+//=====================================================================
+
+f_runM004(
+     bool m001InputValid,
+     bool m002InputValid,
+     bool m003InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         m001InputValid and
+         m002InputValid and
+         m003InputValid
+    )
+
+    string publishedState = previousState
+
+    if not dependenciesValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, dependenciesValid]
+
+
+//=====================================================================
+// 15 — M005 RUNNER
+//=====================================================================
+
+f_runM005(
+     bool m003InputValid,
+     bool m004InputValid,
+     bool updateAllowed,
+     string previousState
+) =>
+    bool dependenciesValid = (
+         m003InputValid and
+         m004InputValid
+    )
+
+    string publishedState = previousState
+
+    if not dependenciesValid
+        publishedState := STATE_INVALID
+    else if updateAllowed
+        publishedState := STATE_WAITING
+
+    [publishedState, dependenciesValid]
+
+
+//=====================================================================
+// 16 — MAIN ENGINE
+//=====================================================================
+
+[structureState, structureValid, structureHigherHigh, structureHigherLow, structureLowerHigh, structureLowerLow] = f_runStructureUtility(
+     structuralDataValid,
+     structuralLatestPivotHigh,
+     structuralPreviousPivotHigh,
+     structuralLatestPivotLow,
+     structuralPreviousPivotLow
+)
+
+var string m001StateStored = STATE_WAITING
+var string m002StateStored = STATE_WAITING
+var string m003StateStored = STATE_WAITING
+var string m004StateStored = STATE_WAITING
+var string m005StateStored = STATE_WAITING
+
+[m001StateCalculated, m001Valid] = f_runM001(
+     structuralDataValid,
+     structureValid,
+     updateM001,
+     m001StateStored
+)
+
+m001StateStored := m001StateCalculated
+
+[m002StateCalculated, m002Valid] = f_runM002(
+     tacticalDataValid,
+     m001Valid,
+     updateM002,
+     m002StateStored
+)
+
+m002StateStored := m002StateCalculated
+
+[m003StateCalculated, m003Valid] = f_runM003(
+     executionDataValid,
+     m001Valid,
+     m002Valid,
+     updateM003,
+     m003StateStored
+)
+
+m003StateStored := m003StateCalculated
+
+[m004StateCalculated, m004Valid] = f_runM004(
+     m001Valid,
+     m002Valid,
+     m003Valid,
+     updateM004,
+     m004StateStored
+)
+
+m004StateStored := m004StateCalculated
+
+[m005StateCalculated, m005Valid] = f_runM005(
+     m003Valid,
+     m004Valid,
+     updateM005,
+     m005StateStored
+)
+
+m005StateStored := m005StateCalculated
+
+string m001State = m001StateStored
+string m002State = m002StateStored
+string m003State = m003StateStored
+string m004State = m004StateStored
+string m005State = m005StateStored
+
+
+//=====================================================================
+// 17 — FRAMEWORK HEALTH
+//=====================================================================
+
+bool moduleContractsValid = (
+     m001Valid and
+     m002Valid and
+     m003Valid and
+     m004Valid and
+     m005Valid
+)
+
+bool frameworkHealthy = (
+     frameworkEnabledInput and
+     timeframeLayerValid and
+     mtfDataValid
+)
+
+
+//=====================================================================
+// 18 — DEBUG DASHBOARD
+//=====================================================================
+
+var table debugTable = table.new(
+     position     = f_getTablePosition(dashboardPositionInput),
+     columns      = 4,
+     rows         = 20,
+     bgcolor      = color.new(color.black, 15),
+     frame_color  = color.new(color.gray, 40),
+     frame_width  = 1,
+     border_color = color.new(color.gray, 70),
+     border_width = 1
+)
+
+if barstate.islast
+    if showDashboardInput
+        f_setCell(debugTable, 0, 0, GW_NAME, color.new(color.teal, 55), color.white)
+        f_setCell(debugTable, 1, 0, GW_VERSION, color.new(color.teal, 55), color.white)
+        f_setCell(debugTable, 2, 0, GW_STAGE, color.new(color.teal, 55), color.white)
+
+        f_setCell(
+             debugTable,
+             3,
+             0,
+             frameworkHealthy ? "HEALTHY" : "INVALID",
+             frameworkHealthy ? color.new(color.green, 55) : color.new(color.red, 55),
+             color.white
+        )
+
+        f_setCell(debugTable, 0, 1, "Symbol", color.new(color.gray, 80), color.white)
+        f_setCell(debugTable, 1, 1, syminfo.ticker, color.new(color.gray, 88), color.white)
+        f_setCell(debugTable, 2, 1, "Chart TF", color.new(color.gray, 80), color.white)
+        f_setCell(debugTable, 3, 1, executionTf, color.new(color.gray, 88), color.white)
+
+        f_setCell(debugTable, 0, 2, "ROLE", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 1, 2, "TIMEFRAME", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 2, 2, "CERT CLOSE", color.new(color.blue, 65), color.white)
+        f_setCell(debugTable, 3, 2, "NEW UPDATE", color.new(color.blue, 65), color.white)
+
+        f_setCell(debugTable, 0, 3, "Structural", color.new(color.gray, 82), color.white)
+        f_setCell(debugTable, 1, 3, structuralTfInput, color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 2, 3, f_priceText(structuralCloseCertified), color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 3, 3, f_boolText(newStructuralCertifiedBar), color.new(color.gray, 82), color.white)
+
+        f_setCell(debugTable, 0, 4, "Tactical", color.new(color.gray, 82), color.white)
+        f_setCell(debugTable, 1, 4, tacticalTfInput, color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 2, 4, f_priceText(tacticalCloseCertified), color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 3, 4, f_boolText(newTacticalCertifiedBar), color.new(color.gray, 82), color.white)
+
+        f_setCell(debugTable, 0, 5, "Execution", color.new(color.gray, 82), color.white)
+        f_setCell(debugTable, 1, 5, executionTf, color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 2, 5, f_priceText(executionClose), color.new(color.gray, 89), color.white)
+        f_setCell(debugTable, 3, 5, f_boolText(newExecutionCertifiedBar), color.new(color.gray, 82), color.white)
+
+        f_setCell(debugTable, 0, 6, "Hierarchy", color.new(color.orange, 75), color.white)
+        f_setCell(
+             debugTable,
+             1,
+             6,
+             f_validityText(timeframeHierarchyValid),
+             timeframeHierarchyValid ? color.new(color.green, 78) : color.new(color.red, 65),
+             color.white
+        )
+
+        f_setCell(debugTable, 2, 6, "MTF Data", color.new(color.orange, 75), color.white)
+        f_setCell(
+             debugTable,
+             3,
+             6,
+             f_validityText(mtfDataValid),
+             mtfDataValid ? color.new(color.green, 78) : color.new(color.red, 65),
+             color.white
+        )
+
+        f_setCell(debugTable, 0, 7, "UTILITY", color.new(color.orange, 62), color.white)
+        f_setCell(debugTable, 1, 7, "LATEST", color.new(color.orange, 62), color.white)
+        f_setCell(debugTable, 2, 7, "PREVIOUS", color.new(color.orange, 62), color.white)
+        f_setCell(debugTable, 3, 7, "RESULT", color.new(color.orange, 62), color.white)
+
+        f_setCell(debugTable, 0, 8, "Pivot High", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 8, f_priceText(structuralLatestPivotHigh), color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 8, f_priceText(structuralPreviousPivotHigh), color.new(color.gray, 90), color.white)
+
+        f_setCell(
+             debugTable,
+             3,
+             8,
+             structureHigherHigh ? "HH" : structureLowerHigh ? "LH" : "Equal",
+             color.new(color.gray, 83),
+             color.white
+        )
+
+        f_setCell(debugTable, 0, 9, "Pivot Low", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 9, f_priceText(structuralLatestPivotLow), color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 9, f_priceText(structuralPreviousPivotLow), color.new(color.gray, 90), color.white)
+
+        f_setCell(
+             debugTable,
+             3,
+             9,
+             structureHigherLow ? "HL" : structureLowerLow ? "LL" : "Equal",
+             color.new(color.gray, 83),
+             color.white
+        )
+
+        f_setCell(debugTable, 0, 10, "OUL-001", color.new(color.orange, 74), color.white)
+        f_setCell(debugTable, 1, 10, "Structure", color.new(color.orange, 86), color.white)
+        f_setCell(debugTable, 2, 10, structureState, f_structureStateColor(structureState), color.white)
+        f_setCell(debugTable, 3, 10, f_validityText(structureValid), f_structureStateColor(structureState), color.white)
+
+        f_setCell(debugTable, 0, 11, "MODULE", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 1, 11, "RESPONSIBILITY", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 2, 11, "PUBLIC STATE", color.new(color.purple, 65), color.white)
+        f_setCell(debugTable, 3, 11, "CONTRACT", color.new(color.purple, 65), color.white)
+
+        f_setCell(debugTable, 0, 12, "M001", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 12, "Market Personality", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 12, m001State, f_moduleStateColor(m001Valid), color.white)
+        f_setCell(debugTable, 3, 12, f_validityText(m001Valid), f_moduleStateColor(m001Valid), color.white)
+
+        f_setCell(debugTable, 0, 13, "M002", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 13, "Participation & Acceptance", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 13, m002State, f_moduleStateColor(m002Valid), color.white)
+        f_setCell(debugTable, 3, 13, f_validityText(m002Valid), f_moduleStateColor(m002Valid), color.white)
+
+        f_setCell(debugTable, 0, 14, "M003", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 14, "Location Quality", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 14, m003State, f_moduleStateColor(m003Valid), color.white)
+        f_setCell(debugTable, 3, 14, f_validityText(m003Valid), f_moduleStateColor(m003Valid), color.white)
+
+        f_setCell(debugTable, 0, 15, "M004", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 15, "Tactical Belief", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 15, m004State, f_moduleStateColor(m004Valid), color.white)
+        f_setCell(debugTable, 3, 15, f_validityText(m004Valid), f_moduleStateColor(m004Valid), color.white)
+
+        f_setCell(debugTable, 0, 16, "M005", color.new(color.gray, 83), color.white)
+        f_setCell(debugTable, 1, 16, "Trading Recommendation", color.new(color.gray, 90), color.white)
+        f_setCell(debugTable, 2, 16, m005State, f_moduleStateColor(m005Valid), color.white)
+        f_setCell(debugTable, 3, 16, f_validityText(m005Valid), f_moduleStateColor(m005Valid), color.white)
+
+        f_setCell(debugTable, 0, 17, "Updates", color.new(color.blue, 75), color.white)
+        f_setCell(debugTable, 1, 17, "M001: " + f_boolText(updateM001), color.new(color.blue, 88), color.white)
+        f_setCell(debugTable, 2, 17, "M002: " + f_boolText(updateM002), color.new(color.blue, 88), color.white)
+        f_setCell(debugTable, 3, 17, "M003+: " + f_boolText(updateM003), color.new(color.blue, 88), color.white)
+
+        f_setCell(debugTable, 0, 18, "Pivot Legs", color.new(color.teal, 80), color.white)
+        f_setCell(debugTable, 1, 18, str.tostring(structurePivotLeftInput), color.new(color.teal, 90), color.white)
+        f_setCell(debugTable, 2, 18, str.tostring(structurePivotRightInput), color.new(color.teal, 90), color.white)
+        f_setCell(debugTable, 3, 18, "Confirmed HTF", color.new(color.teal, 90), color.white)
+
+        f_setCell(debugTable, 0, 19, "Next", color.new(color.blue, 75), color.white)
+        f_setCell(debugTable, 1, 19, "Validate structure", color.new(color.blue, 88), color.white)
+        f_setCell(debugTable, 2, 19, "Then", color.new(color.blue, 75), color.white)
+        f_setCell(debugTable, 3, 19, "OUL-002", color.new(color.blue, 88), color.white)
+
+    else
+        table.clear(debugTable, 0, 0, 3, 19)
+
+
+//=====================================================================
+// 19 — DATA-WINDOW DIAGNOSTICS
+//=====================================================================
+
+plot(
+     structuralCloseCertified,
+     title   = "Structural Certified Close",
+     display = display.data_window
+)
+
+plot(
+     tacticalCloseCertified,
+     title   = "Tactical Certified Close",
+     display = display.data_window
+)
+
+plot(
+     executionClose,
+     title   = "Execution Close",
+     display = display.data_window
+)
+
+plot(
+     showStructurePivotsInput ? structuralLatestPivotHigh : na,
+     title   = "Latest Structural Pivot High",
+     display = display.data_window
+)
+
+plot(
+     showStructurePivotsInput ? structuralPreviousPivotHigh : na,
+     title   = "Previous Structural Pivot High",
+     display = display.data_window
+)
+
+plot(
+     showStructurePivotsInput ? structuralLatestPivotLow : na,
+     title   = "Latest Structural Pivot Low",
+     display = display.data_window
+)
+
+plot(
+     showStructurePivotsInput ? structuralPreviousPivotLow : na,
+     title   = "Previous Structural Pivot Low",
+     display = display.data_window
+)
